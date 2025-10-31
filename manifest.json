@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Nome do Atendente no WhatsApp",
+  "version": "1.0",
+  "description": "Adiciona o nome do atendente antes das mensagens no WhatsApp Web.",
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": ["https://web.whatsapp.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  }
+}
