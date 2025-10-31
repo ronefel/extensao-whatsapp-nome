@@ -76,7 +76,7 @@ function attachListeners(mainElement, savedName) {
       { capture: true }
     );
 
-    // Também observa o botão de enviar
+    // Observa o botão de enviar
     observeSendButton(mainElement, editorElement, savedName);
   }
 
@@ -84,11 +84,8 @@ function attachListeners(mainElement, savedName) {
     'div[contenteditable="true"][data-lexical-editor][role="textbox"]'
   );
 
-  if (editorElement) {
-    bindEditor(editorElement);
-  } else {
-    console.log("Campo de texto inicial não encontrado, aguardando...");
-  }
+  if (editorElement) bindEditor(editorElement);
+  else console.log("Campo de texto inicial não encontrado, aguardando...");
 
   // Observa recriação do campo (ex: após enviar áudio)
   const innerObserver = new MutationObserver((mutations) => {
@@ -99,10 +96,7 @@ function attachListeners(mainElement, savedName) {
           node.matches?.(
             'div[contenteditable="true"][data-lexical-editor][role="textbox"]'
           )
-        ) {
-          console.log("Novo campo de texto detectado – reanexando listener!");
-          bindEditor(node);
-        }
+        ) bindEditor(node);
 
         if (
           node.nodeType === Node.ELEMENT_NODE &&
@@ -111,10 +105,7 @@ function attachListeners(mainElement, savedName) {
           const nested = node.querySelector(
             'div[contenteditable="true"][data-lexical-editor][role="textbox"]'
           );
-          if (nested) {
-            console.log("Campo recriado dentro de nó filho – reanexando listener!");
-            bindEditor(nested);
-          }
+          if (nested) bindEditor(nested);
         }
       }
     }
@@ -127,10 +118,13 @@ function attachListeners(mainElement, savedName) {
 function observeSendButton(mainElement, editorElement, savedName) {
   function bindButton(button) {
     if (!button) return;
-    if (button._hasSendListener) return; // evita múltiplos binds
-    button._hasSendListener = true;
+    if (button._hasSendListener) return;
 
-    console.log("Botão de enviar detectado!");
+    // Só anexa se o editor estiver visível
+    if (!editorElement || editorElement.offsetParent === null) return;
+
+    button._hasSendListener = true;
+    console.log("Botão de enviar detectado e vinculado!");
     button.addEventListener(
       "click",
       async (e) => {
@@ -141,31 +135,23 @@ function observeSendButton(mainElement, editorElement, savedName) {
     );
   }
 
-  // tenta encontrar o botão atual
   const button = mainElement.querySelector('div[role="button"][aria-label="Enviar"]');
   if (button) bindButton(button);
 
-  // observa recriação do botão (ex: quando muda de áudio para texto)
   const btnObserver = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
       for (const node of mutation.addedNodes) {
         if (
           node.nodeType === Node.ELEMENT_NODE &&
           node.matches?.('div[role="button"][aria-label="Enviar"]')
-        ) {
-          console.log("Novo botão de enviar detectado!");
-          bindButton(node);
-        }
+        ) bindButton(node);
 
         if (
           node.nodeType === Node.ELEMENT_NODE &&
           typeof node.querySelector === "function"
         ) {
           const nested = node.querySelector('div[role="button"][aria-label="Enviar"]');
-          if (nested) {
-            console.log("Botão de enviar recriado!");
-            bindButton(nested);
-          }
+          if (nested) bindButton(nested);
         }
       }
     }
@@ -210,11 +196,61 @@ function waitForMain() {
       const savedName = result.savedName || "Atendente";
       attachListeners(mainElement, savedName);
     });
-  } else {
-    setTimeout(waitForMain, 500);
+  } else setTimeout(waitForMain, 500);
+}
+
+// ====== Bolha no header ======
+function insertHeaderBubble(savedName) {
+  if (!savedName) return;
+
+  const header = document.querySelector("#main header");
+  if (!header) {
+    setTimeout(() => insertHeaderBubble(savedName), 500);
+    return;
   }
+
+  if (header.querySelector(".atendente-bubble")) return;
+
+  const bubble = document.createElement("div");
+  bubble.className = "atendente-bubble";
+  bubble.textContent = `${savedName}`;
+  Object.assign(bubble.style, {
+    background: "rgb(217, 253, 211)",
+    color: "rgb(10, 10, 10)",
+    padding: "8px 10px",
+    borderRadius: "16px",
+    fontWeight: "700",
+    fontSize: "18px",
+    boxShadow: "rgba(0, 0, 0, 0.15) 0px 1px 2px",
+    display: "inline-block",
+    zIndex: "9999",
+  });
+
+  header.style.position = "relative";
+  header.appendChild(bubble);
+}
+
+function setupHeaderObserver() {
+  const observer = new MutationObserver(() => {
+    const header = document.querySelector("header");
+    if (header && !header.querySelector(".atendente-bubble")) {
+      chrome.storage.local.get(["savedName"], (result) => {
+        const savedName = result.savedName || null;
+        if (savedName) insertHeaderBubble(savedName);
+      });
+    }
+  });
+
+  observer.observe(document.body, { childList: true, subtree: true });
 }
 
 // ====== Inicializa ======
 setupObserver();
 waitForMain();
+
+chrome.storage.local.get(["savedName"], (result) => {
+  const savedName = result.savedName || null;
+  if (savedName) insertHeaderBubble(savedName);
+});
+
+setupHeaderObserver();
