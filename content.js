@@ -7,38 +7,42 @@ function delay(ms) {
 async function modifyMessage(editorElement, savedName) {
   if (!savedName) return;
 
-  // Lê o texto atual preservando emojis
   const currentText = editorElement.innerText.trim();
   if (!currentText) return;
 
   // Evita duplicar prefixo
-  if (currentText.startsWith(`${savedName}:`)) return;
+  if (currentText.startsWith(`*${savedName}:*`)) return;
 
   const formattedMessage = `*${savedName}:*\n${currentText}`;
 
-  // Seleciona tudo e apaga (Lexical reconhece)
-  const selection = window.getSelection();
-  const range = document.createRange();
-  range.selectNodeContents(editorElement);
-  selection.removeAllRanges();
-  selection.addRange(range);
-  document.execCommand('delete');
-
-  // Insere o texto simulando entrada manual
+  // Seleciona o conteúdo e apaga de forma compatível com Lexical
   editorElement.focus();
-  const event = new InputEvent('beforeinput', {
-    inputType: 'insertText',
+
+  // Apaga o texto atual simulando backspaces
+  const textLength = currentText.length;
+  for (let i = 0; i < textLength; i++) {
+    const deleteEvent = new InputEvent("beforeinput", {
+      inputType: "deleteContentBackward",
+      bubbles: true,
+      cancelable: true,
+    });
+    editorElement.dispatchEvent(deleteEvent);
+  }
+
+  // Agora insere o texto formatado simulando digitação
+  const insertEvent = new InputEvent("beforeinput", {
+    inputType: "insertText",
     data: formattedMessage,
     bubbles: true,
-    cancelable: true
+    cancelable: true,
   });
-  editorElement.dispatchEvent(event);
+  editorElement.dispatchEvent(insertEvent);
 
-  // Garante atualização visual e interna
-  const inputEvent = new InputEvent('input', { bubbles: true });
+  // Garante renderização
+  const inputEvent = new InputEvent("input", { bubbles: true });
   editorElement.dispatchEvent(inputEvent);
 
-  await delay(80);
+//   await delay(80);
 }
 
 let isSimulating = false;
