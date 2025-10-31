@@ -1,8 +1,3 @@
-// ====== Funções utilitárias ======
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 // ====== Substitui o conteúdo do editor ======
 async function modifyMessage(editorElement, savedName) {
   if (!savedName) return;
@@ -14,10 +9,9 @@ async function modifyMessage(editorElement, savedName) {
   if (currentText.startsWith(`*${savedName}:*`)) return;
 
   const formattedMessage = `*${savedName}:*\n${currentText}`;
-
   editorElement.focus();
 
-  // Remove o conteúdo atual simulando backspaces (método reconhecido pelo Lexical)
+  // Apaga texto simulando backspaces (Lexical reconhece)
   const textLength = currentText.length;
   for (let i = 0; i < textLength; i++) {
     const deleteEvent = new InputEvent("beforeinput", {
@@ -28,7 +22,7 @@ async function modifyMessage(editorElement, savedName) {
     editorElement.dispatchEvent(deleteEvent);
   }
 
-  // Insere o texto novo simulando digitação real
+  // Insere o novo texto
   const insertEvent = new InputEvent("beforeinput", {
     inputType: "insertText",
     data: formattedMessage,
@@ -37,34 +31,34 @@ async function modifyMessage(editorElement, savedName) {
   });
   editorElement.dispatchEvent(insertEvent);
 
-  // Força atualização visual e interna
+  // Atualiza visual e internamente
   const inputEvent = new InputEvent("input", { bubbles: true });
   editorElement.dispatchEvent(inputEvent);
-
 }
 
 // ====== Controle de envio ======
 let isSimulating = false;
 
+async function handleSendAction(editorElement, savedName) {
+  if (isSimulating) return;
+
+  await modifyMessage(editorElement, savedName);
+
+  // Simula envio (pressiona Enter)
+  isSimulating = true;
+  editorElement.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+  );
+  setTimeout(() => (isSimulating = false), 80);
+}
+
 async function handleKeydown(e, editorElement, savedName) {
   if (isSimulating) return;
 
   if (e.key === "Enter" && !e.shiftKey) {
-    console.log("Enter pressionado – modificando mensagem");
     e.preventDefault();
     e.stopImmediatePropagation();
-
-    await modifyMessage(editorElement, savedName);
-
-    // Simula o envio com Enter após inserir prefixo
-    setTimeout(() => {
-      console.log("Simulando envio da mensagem");
-      isSimulating = true;
-      editorElement.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-      );
-      setTimeout(() => (isSimulating = false), 100);
-    }, 120);
+    await handleSendAction(editorElement, savedName);
   }
 }
 
@@ -74,15 +68,18 @@ function attachListeners(mainElement, savedName) {
 
   function bindEditor(editorElement) {
     if (!editorElement) return;
+
     console.log("Campo de texto encontrado!");
     editorElement.addEventListener(
       "keydown",
       (e) => handleKeydown(e, editorElement, savedName),
       { capture: true }
     );
+
+    // Também observa o botão de enviar
+    observeSendButton(mainElement, editorElement, savedName);
   }
 
-  // Procura o campo inicial
   let editorElement = mainElement.querySelector(
     'div[contenteditable="true"][data-lexical-editor][role="textbox"]'
   );
@@ -93,19 +90,20 @@ function attachListeners(mainElement, savedName) {
     console.log("Campo de texto inicial não encontrado, aguardando...");
   }
 
-  // Observa recriações do campo (ex: após enviar áudio)
+  // Observa recriação do campo (ex: após enviar áudio)
   const innerObserver = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
       for (const node of mutation.addedNodes) {
         if (
           node.nodeType === Node.ELEMENT_NODE &&
-          node.matches?.('div[contenteditable="true"][data-lexical-editor][role="textbox"]')
+          node.matches?.(
+            'div[contenteditable="true"][data-lexical-editor][role="textbox"]'
+          )
         ) {
           console.log("Novo campo de texto detectado – reanexando listener!");
           bindEditor(node);
         }
 
-        // Cobre casos em que o campo vem aninhado em outro elemento
         if (
           node.nodeType === Node.ELEMENT_NODE &&
           typeof node.querySelector === "function"
@@ -123,6 +121,57 @@ function attachListeners(mainElement, savedName) {
   });
 
   innerObserver.observe(mainElement, { childList: true, subtree: true });
+}
+
+// ====== Detecta e observa o botão de enviar ======
+function observeSendButton(mainElement, editorElement, savedName) {
+  function bindButton(button) {
+    if (!button) return;
+    if (button._hasSendListener) return; // evita múltiplos binds
+    button._hasSendListener = true;
+
+    console.log("Botão de enviar detectado!");
+    button.addEventListener(
+      "click",
+      async (e) => {
+        e.stopImmediatePropagation();
+        await handleSendAction(editorElement, savedName);
+      },
+      true
+    );
+  }
+
+  // tenta encontrar o botão atual
+  const button = mainElement.querySelector('div[role="button"][aria-label="Enviar"]');
+  if (button) bindButton(button);
+
+  // observa recriação do botão (ex: quando muda de áudio para texto)
+  const btnObserver = new MutationObserver((mutations) => {
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) {
+        if (
+          node.nodeType === Node.ELEMENT_NODE &&
+          node.matches?.('div[role="button"][aria-label="Enviar"]')
+        ) {
+          console.log("Novo botão de enviar detectado!");
+          bindButton(node);
+        }
+
+        if (
+          node.nodeType === Node.ELEMENT_NODE &&
+          typeof node.querySelector === "function"
+        ) {
+          const nested = node.querySelector('div[role="button"][aria-label="Enviar"]');
+          if (nested) {
+            console.log("Botão de enviar recriado!");
+            bindButton(nested);
+          }
+        }
+      }
+    }
+  });
+
+  btnObserver.observe(mainElement, { childList: true, subtree: true });
 }
 
 // ====== Detecta quando o painel principal aparece ======
@@ -149,7 +198,7 @@ function setupObserver() {
   observer.observe(document.body, { childList: true, subtree: true });
 }
 
-// ====== Polling de segurança caso o observer falhe ======
+// ====== Polling de segurança ======
 function waitForMain() {
   const mainElement =
     document.querySelector("#main") ||
