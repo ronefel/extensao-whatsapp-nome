@@ -1,5 +1,5 @@
 // ====== Configuração de Logs ======
-let enableLogs = true;
+let enableLogs = false;
 function log(...args) {
   if (enableLogs) console.log(...args);
 }
