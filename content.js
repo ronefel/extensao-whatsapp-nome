@@ -1,6 +1,5 @@
 // ====== Configuração de Logs ======
-let enableLogs = false; // <-- mude para true se quiser ver os logs
-
+let enableLogs = true;
 function log(...args) {
   if (enableLogs) console.log(...args);
 }
@@ -10,10 +9,8 @@ async function modifyMessage(editorElement, savedName) {
   const name = savedName?.trim();
   if (!name) {
     log("[modifyMessage] Nenhum nome definido — não será adicionado prefixo.");
-    return; // apenas envia o texto sem alterações
+    return;
   }
-
-  log("[modifyMessage] Iniciando modificação da mensagem...");
 
   const currentText = editorElement.innerText.trim();
   if (!currentText) {
@@ -32,7 +29,7 @@ async function modifyMessage(editorElement, savedName) {
 
   editorElement.focus();
 
-  // Apaga texto simulando backspaces
+  // Apaga o texto atual
   const textLength = currentText.length;
   for (let i = 0; i < textLength; i++) {
     const deleteEvent = new InputEvent("beforeinput", {
@@ -52,10 +49,8 @@ async function modifyMessage(editorElement, savedName) {
   });
   editorElement.dispatchEvent(insertEvent);
 
-  // Atualiza visual e internamente
-  const inputEvent = new InputEvent("input", { bubbles: true });
-  editorElement.dispatchEvent(inputEvent);
-
+  // Atualiza o estado visual
+  editorElement.dispatchEvent(new InputEvent("input", { bubbles: true }));
   log("[modifyMessage] Texto modificado com sucesso.");
 }
 
@@ -63,140 +58,76 @@ async function modifyMessage(editorElement, savedName) {
 let isSimulating = false;
 
 async function handleSendAction(editorElement, savedName) {
-  if (isSimulating) {
-    log("[handleSendAction] Simulação em andamento, ignorando...");
-    return;
-  }
-
+  if (isSimulating) return log("[handleSendAction] Simulação em andamento, ignorando...");
   log("[handleSendAction] Enviando mensagem...");
   await modifyMessage(editorElement, savedName);
 
-  // Simula envio (pressiona Enter)
+  // Simula Enter
   isSimulating = true;
-  log("[handleSendAction] Simulando pressionar Enter...");
   editorElement.dispatchEvent(
     new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
   );
-  setTimeout(() => {
-    isSimulating = false;
-    log("[handleSendAction] Reset do flag isSimulating.");
-  }, 80);
+  setTimeout(() => (isSimulating = false), 80);
 }
 
 async function handleKeydown(e, editorElement, savedName) {
   if (isSimulating) return;
-
   if (e.key === "Enter" && !e.shiftKey) {
     log("[handleKeydown] Enter detectado, iniciando envio...");
     e.preventDefault();
     e.stopImmediatePropagation();
-    await handleSendAction(editorElement, savedName);
+
+    // 🔹 Busca sempre o nome atualizado no armazenamento
+    chrome.storage.local.get(["savedName"], async (result) => {
+      await handleSendAction(editorElement, result.savedName || savedName || null);
+    });
   }
 }
 
+
 // ====== Vincula listeners ======
 function attachListeners(mainElement, savedName) {
-  log("Anexando listeners...");
+  log(`[attachListeners] Reanexando listeners com nome: ${savedName}`);
 
   function bindEditor(editorElement) {
     if (!editorElement) return;
-
-    log("Campo de texto encontrado!");
+    log("[attachListeners] Campo de texto encontrado!");
     editorElement.addEventListener(
       "keydown",
       (e) => handleKeydown(e, editorElement, savedName),
       { capture: true }
     );
-
-    // Observa o botão de enviar
     observeSendButton(mainElement, editorElement, savedName);
   }
 
-  let editorElement = mainElement.querySelector(
+  const editorElement = mainElement.querySelector(
     'div[contenteditable="true"][data-lexical-editor][role="textbox"]'
   );
-
   if (editorElement) bindEditor(editorElement);
-  else log("Campo de texto inicial não encontrado, aguardando...");
-
-  // Observa recriação do campo (ex: após enviar áudio)
-  const innerObserver = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      for (const node of mutation.addedNodes) {
-        if (
-          node.nodeType === Node.ELEMENT_NODE &&
-          node.matches?.(
-            'div[contenteditable="true"][data-lexical-editor][role="textbox"]'
-          )
-        )
-          bindEditor(node);
-
-        if (
-          node.nodeType === Node.ELEMENT_NODE &&
-          typeof node.querySelector === "function"
-        ) {
-          const nested = node.querySelector(
-            'div[contenteditable="true"][data-lexical-editor][role="textbox"]'
-          );
-          if (nested) bindEditor(nested);
-        }
-      }
-    }
-  });
-
-  innerObserver.observe(mainElement, { childList: true, subtree: true });
 }
 
-// ====== Detecta e observa o botão de enviar ======
+// ====== Botão de enviar ======
 function observeSendButton(mainElement, editorElement, savedName) {
-  function bindButton(button) {
-    if (!button) return;
-    if (button._hasSendListener) return;
+  const button = mainElement.querySelector('div[role="button"][aria-label="Enviar"]');
+  if (!button) return;
 
-    // Só anexa se o editor estiver visível
-    if (!editorElement || editorElement.offsetParent === null) return;
+  if (button._hasSendListener) button.removeEventListener("click", button._sendHandler);
 
-    button._hasSendListener = true;
-    log("Botão de enviar detectado e vinculado!");
-    button.addEventListener(
-      "click",
-      async (e) => {
-        e.stopImmediatePropagation();
-        await handleSendAction(editorElement, savedName);
-      },
-      true
-    );
-  }
+  const handler = async (e) => {
+    e.stopImmediatePropagation();
 
-  const button = mainElement.querySelector(
-    'div[role="button"][aria-label="Enviar"]'
-  );
-  if (button) bindButton(button);
+    // 🔹 Busca o nome atualizado antes de enviar
+    chrome.storage.local.get(["savedName"], async (result) => {
+      await handleSendAction(editorElement, result.savedName || savedName || null);
+    });
+  };
 
-  const btnObserver = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      for (const node of mutation.addedNodes) {
-        if (
-          node.nodeType === Node.ELEMENT_NODE &&
-          node.matches?.('div[role="button"][aria-label="Enviar"]')
-        )
-          bindButton(node);
-
-        if (
-          node.nodeType === Node.ELEMENT_NODE &&
-          typeof node.querySelector === "function"
-        ) {
-          const nested = node.querySelector(
-            'div[role="button"][aria-label="Enviar"]'
-          );
-          if (nested) bindButton(nested);
-        }
-      }
-    }
-  });
-
-  btnObserver.observe(mainElement, { childList: true, subtree: true });
+  button._sendHandler = handler;
+  button._hasSendListener = true;
+  button.addEventListener("click", handler, true);
+  log("[observeSendButton] Listener de envio vinculado com nome dinâmico.");
 }
+
 
 // ====== Detecta quando o painel principal aparece ======
 function setupObserver() {
@@ -205,53 +136,44 @@ function setupObserver() {
       for (const node of mutation.addedNodes) {
         if (
           node.nodeType === Node.ELEMENT_NODE &&
-          typeof node.querySelector === "function" &&
           (node.id === "main" || node.querySelector("#main"))
         ) {
-          log("Main detectado via observer");
+          log("[setupObserver] Main detectado via observer");
           chrome.storage.local.get(["savedName"], (result) => {
-            const savedName = result.savedName || null;
-            const mainEl = document.querySelector("#main") || node;
-            attachListeners(mainEl, savedName);
+            attachListeners(document.querySelector("#main"), result.savedName || null);
           });
         }
       }
     }
   });
-
   observer.observe(document.body, { childList: true, subtree: true });
 }
 
 // ====== Polling de segurança ======
 function waitForMain() {
-  const mainElement =
-    document.querySelector("#main") ||
-    document.querySelector('main[data-testid="conversation-panel-wrapper"]');
-
+  const mainElement = document.querySelector("#main");
   if (mainElement) {
-    log("Main encontrado via polling");
     chrome.storage.local.get(["savedName"], (result) => {
-      const savedName = result.savedName || null;
-      attachListeners(mainElement, savedName);
+      attachListeners(mainElement, result.savedName || null);
     });
   } else setTimeout(waitForMain, 500);
 }
 
 // ====== Bolha no header ======
 function insertHeaderBubble(savedName) {
-  if (!savedName) return;
-
+  log(`[insertHeaderBubble] Criando bolha (${savedName})`);
   const header = document.querySelector("#main header");
   if (!header) {
-    setTimeout(() => insertHeaderBubble(savedName), 500);
+    // setTimeout(() => insertHeaderBubble(savedName), 500);
     return;
   }
 
-  if (header.querySelector(".atendente-bubble")) return;
+  // Remove qualquer input ou bolha antiga
+  header.querySelectorAll(".atendente-bubble, .atendente-input").forEach((el) => el.remove());
 
   const bubble = document.createElement("div");
   bubble.className = "atendente-bubble";
-  bubble.textContent = `${savedName}`;
+  bubble.textContent = savedName || "Sem nome";
   Object.assign(bubble.style, {
     background: "rgb(217, 253, 211)",
     color: "rgb(10, 10, 10)",
@@ -262,24 +184,67 @@ function insertHeaderBubble(savedName) {
     boxShadow: "rgba(0, 0, 0, 0.15) 0px 1px 2px",
     display: "inline-block",
     zIndex: "9999",
+    cursor: "pointer",
   });
 
-  header.style.position = "relative";
+  // Torna editável ao clicar
+  bubble.addEventListener("click", () => {
+    const input = document.createElement("input");
+    input.className = "atendente-input";
+    input.type = "text";
+    input.value = savedName || "";
+    Object.assign(input.style, {
+      padding: "6px 8px",
+      borderRadius: "12px",
+      fontSize: "16px",
+      border: "1px solid #ccc",
+      outline: "none",
+      fontWeight: "600",
+      width: `${Math.max(100, (savedName?.length || 4) * 12)}px`,
+    });
+
+    bubble.replaceWith(input);
+    input.focus();
+
+    const save = () => {
+      const newName = input.value.trim();
+      chrome.storage.local.set({ savedName: newName || null }, () => {
+        log(`[insertHeaderBubble] Nome salvo: ${newName}`);
+        insertHeaderBubble(newName);
+        reloadSavedName(newName);
+      });
+    };
+
+    input.addEventListener("keydown", (e) => e.key === "Enter" && save());
+    input.addEventListener("blur", save);
+  });
+
   header.appendChild(bubble);
+  log("[insertHeaderBubble] Bolha inserida com sucesso!");
 }
 
+// ====== Atualiza nome ======
+function reloadSavedName(newName) {
+  const mainElement = document.querySelector("#main");
+  if (!mainElement) return;
+  log(`[reloadSavedName] Recarregando listeners com novo nome: ${newName}`);
+  attachListeners(mainElement, newName);
+}
+
+// ====== Observa o header ======
 function setupHeaderObserver() {
+  let lastHeader = null;
   const observer = new MutationObserver(() => {
-    const header = document.querySelector("header");
-    if (header && !header.querySelector(".atendente-bubble")) {
+    const header = document.querySelector("#main header");
+    if (header && header !== lastHeader) {
+      lastHeader = header;
       chrome.storage.local.get(["savedName"], (result) => {
-        const savedName = result.savedName || null;
-        if (savedName) insertHeaderBubble(savedName);
+        insertHeaderBubble(result.savedName || null);
       });
     }
   });
-
   observer.observe(document.body, { childList: true, subtree: true });
+  log("[setupHeaderObserver] Observador do header ativo.");
 }
 
 // ====== Inicializa ======
@@ -287,8 +252,7 @@ setupObserver();
 waitForMain();
 
 chrome.storage.local.get(["savedName"], (result) => {
-  const savedName = result.savedName || null;
-  if (savedName) insertHeaderBubble(savedName);
+  insertHeaderBubble(result.savedName || null);
 });
 
 setupHeaderObserver();
