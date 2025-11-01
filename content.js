@@ -1,17 +1,38 @@
+// ====== Configuração de Logs ======
+let enableLogs = false; // <-- mude para true se quiser ver os logs
+
+function log(...args) {
+  if (enableLogs) console.log(...args);
+}
+
 // ====== Substitui o conteúdo do editor ======
 async function modifyMessage(editorElement, savedName) {
-  if (!savedName) return;
+  const name = savedName?.trim();
+  if (!name) {
+    log("[modifyMessage] Nenhum nome definido — não será adicionado prefixo.");
+    return; // apenas envia o texto sem alterações
+  }
+
+  log("[modifyMessage] Iniciando modificação da mensagem...");
 
   const currentText = editorElement.innerText.trim();
-  if (!currentText) return;
+  if (!currentText) {
+    log("[modifyMessage] Campo vazio, abortando.");
+    return;
+  }
 
   // Evita duplicar prefixo
-  if (currentText.startsWith(`*${savedName}:*`)) return;
+  if (currentText.startsWith(`*${name}:*`)) {
+    log("[modifyMessage] Prefixo já existe, ignorando.");
+    return;
+  }
 
-  const formattedMessage = `*${savedName}:*\n${currentText}`;
+  const formattedMessage = `*${name}:*\n${currentText}`;
+  log("[modifyMessage] Novo conteúdo formatado:", formattedMessage);
+
   editorElement.focus();
 
-  // Apaga texto simulando backspaces (Lexical reconhece)
+  // Apaga texto simulando backspaces
   const textLength = currentText.length;
   for (let i = 0; i < textLength; i++) {
     const deleteEvent = new InputEvent("beforeinput", {
@@ -34,28 +55,39 @@ async function modifyMessage(editorElement, savedName) {
   // Atualiza visual e internamente
   const inputEvent = new InputEvent("input", { bubbles: true });
   editorElement.dispatchEvent(inputEvent);
+
+  log("[modifyMessage] Texto modificado com sucesso.");
 }
 
 // ====== Controle de envio ======
 let isSimulating = false;
 
 async function handleSendAction(editorElement, savedName) {
-  if (isSimulating) return;
+  if (isSimulating) {
+    log("[handleSendAction] Simulação em andamento, ignorando...");
+    return;
+  }
 
+  log("[handleSendAction] Enviando mensagem...");
   await modifyMessage(editorElement, savedName);
 
   // Simula envio (pressiona Enter)
   isSimulating = true;
+  log("[handleSendAction] Simulando pressionar Enter...");
   editorElement.dispatchEvent(
     new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
   );
-  setTimeout(() => (isSimulating = false), 80);
+  setTimeout(() => {
+    isSimulating = false;
+    log("[handleSendAction] Reset do flag isSimulating.");
+  }, 80);
 }
 
 async function handleKeydown(e, editorElement, savedName) {
   if (isSimulating) return;
 
   if (e.key === "Enter" && !e.shiftKey) {
+    log("[handleKeydown] Enter detectado, iniciando envio...");
     e.preventDefault();
     e.stopImmediatePropagation();
     await handleSendAction(editorElement, savedName);
@@ -64,12 +96,12 @@ async function handleKeydown(e, editorElement, savedName) {
 
 // ====== Vincula listeners ======
 function attachListeners(mainElement, savedName) {
-  console.log("Anexando listeners...");
+  log("Anexando listeners...");
 
   function bindEditor(editorElement) {
     if (!editorElement) return;
 
-    console.log("Campo de texto encontrado!");
+    log("Campo de texto encontrado!");
     editorElement.addEventListener(
       "keydown",
       (e) => handleKeydown(e, editorElement, savedName),
@@ -85,7 +117,7 @@ function attachListeners(mainElement, savedName) {
   );
 
   if (editorElement) bindEditor(editorElement);
-  else console.log("Campo de texto inicial não encontrado, aguardando...");
+  else log("Campo de texto inicial não encontrado, aguardando...");
 
   // Observa recriação do campo (ex: após enviar áudio)
   const innerObserver = new MutationObserver((mutations) => {
@@ -96,7 +128,8 @@ function attachListeners(mainElement, savedName) {
           node.matches?.(
             'div[contenteditable="true"][data-lexical-editor][role="textbox"]'
           )
-        ) bindEditor(node);
+        )
+          bindEditor(node);
 
         if (
           node.nodeType === Node.ELEMENT_NODE &&
@@ -124,7 +157,7 @@ function observeSendButton(mainElement, editorElement, savedName) {
     if (!editorElement || editorElement.offsetParent === null) return;
 
     button._hasSendListener = true;
-    console.log("Botão de enviar detectado e vinculado!");
+    log("Botão de enviar detectado e vinculado!");
     button.addEventListener(
       "click",
       async (e) => {
@@ -135,7 +168,9 @@ function observeSendButton(mainElement, editorElement, savedName) {
     );
   }
 
-  const button = mainElement.querySelector('div[role="button"][aria-label="Enviar"]');
+  const button = mainElement.querySelector(
+    'div[role="button"][aria-label="Enviar"]'
+  );
   if (button) bindButton(button);
 
   const btnObserver = new MutationObserver((mutations) => {
@@ -144,13 +179,16 @@ function observeSendButton(mainElement, editorElement, savedName) {
         if (
           node.nodeType === Node.ELEMENT_NODE &&
           node.matches?.('div[role="button"][aria-label="Enviar"]')
-        ) bindButton(node);
+        )
+          bindButton(node);
 
         if (
           node.nodeType === Node.ELEMENT_NODE &&
           typeof node.querySelector === "function"
         ) {
-          const nested = node.querySelector('div[role="button"][aria-label="Enviar"]');
+          const nested = node.querySelector(
+            'div[role="button"][aria-label="Enviar"]'
+          );
           if (nested) bindButton(nested);
         }
       }
@@ -170,9 +208,9 @@ function setupObserver() {
           typeof node.querySelector === "function" &&
           (node.id === "main" || node.querySelector("#main"))
         ) {
-          console.log("Main detectado via observer");
+          log("Main detectado via observer");
           chrome.storage.local.get(["savedName"], (result) => {
-            const savedName = result.savedName || "Atendente";
+            const savedName = result.savedName || null;
             const mainEl = document.querySelector("#main") || node;
             attachListeners(mainEl, savedName);
           });
@@ -191,9 +229,9 @@ function waitForMain() {
     document.querySelector('main[data-testid="conversation-panel-wrapper"]');
 
   if (mainElement) {
-    console.log("Main encontrado via polling");
+    log("Main encontrado via polling");
     chrome.storage.local.get(["savedName"], (result) => {
-      const savedName = result.savedName || "Atendente";
+      const savedName = result.savedName || null;
       attachListeners(mainElement, savedName);
     });
   } else setTimeout(waitForMain, 500);
