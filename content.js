@@ -233,7 +233,9 @@ function reloadSavedName(newName) {
 
 // ====== Observa o header ======
 function setupHeaderObserver() {
+  const mainContainer = document.querySelector("#app") || document.body;
   let lastHeader = null;
+
   const observer = new MutationObserver(() => {
     const header = document.querySelector("#main header");
     if (header && header !== lastHeader) {
@@ -243,7 +245,8 @@ function setupHeaderObserver() {
       });
     }
   });
-  observer.observe(document.body, { childList: true, subtree: true });
+
+  observer.observe(mainContainer, { childList: true, subtree: true });
   log("[setupHeaderObserver] Observador do header ativo.");
 }
 
