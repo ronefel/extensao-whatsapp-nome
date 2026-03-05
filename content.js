@@ -29,28 +29,20 @@ async function modifyMessage(editorElement, savedName) {
 
   editorElement.focus();
 
-  // Apaga o texto atual
-  const textLength = currentText.length;
-  for (let i = 0; i < textLength; i++) {
-    const deleteEvent = new InputEvent("beforeinput", {
-      inputType: "deleteContentBackward",
-      bubbles: true,
-      cancelable: true,
-    });
-    editorElement.dispatchEvent(deleteEvent);
-  }
+  // Seleciona e insere o novo texto preservando a formatação
+  const selection = window.getSelection();
+  const range = document.createRange();
+  range.selectNodeContents(editorElement);
+  selection.removeAllRanges();
+  selection.addRange(range);
 
-  // Insere o novo texto
-  const insertEvent = new InputEvent("beforeinput", {
-    inputType: "insertText",
-    data: formattedMessage,
+  const dataTransfer = new DataTransfer();
+  dataTransfer.setData("text/plain", formattedMessage);
+  editorElement.dispatchEvent(new ClipboardEvent("paste", {
+    clipboardData: dataTransfer,
     bubbles: true,
-    cancelable: true,
-  });
-  editorElement.dispatchEvent(insertEvent);
-
-  // Atualiza o estado visual
-  editorElement.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    cancelable: true
+  }));
   log("[modifyMessage] Texto modificado com sucesso.");
 }
 
@@ -58,16 +50,36 @@ async function modifyMessage(editorElement, savedName) {
 let isSimulating = false;
 
 async function handleSendAction(editorElement, savedName) {
-  if (isSimulating) return log("[handleSendAction] Simulação em andamento, ignorando...");
-  log("[handleSendAction] Enviando mensagem...");
+  log("[handleSendAction] Formatando mensagem...");
   await modifyMessage(editorElement, savedName);
 
-  // Simula Enter
-  isSimulating = true;
-  editorElement.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
-  );
-  setTimeout(() => (isSimulating = false), 80);
+  // Aguarda o WhatsApp/Lexical processar a colagem (crucial no React)
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      log("[handleSendAction] Disparando Enter físico...");
+
+      // Simula Enter final
+      editorElement.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          keyCode: 13,
+          code: "Enter",
+          which: 13,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+
+      // Garante que a caixa de texto seja limpa após o envio fantasma
+      setTimeout(() => {
+        editorElement.innerHTML = '';
+        editorElement.dispatchEvent(new Event("input", { bubbles: true }));
+        isSimulating = false;
+        resolve();
+      }, 50);
+
+    }, 20); // Delay curto para processamento do DOM
+  });
 }
 
 async function handleKeydown(e, editorElement, savedName) {
@@ -76,6 +88,7 @@ async function handleKeydown(e, editorElement, savedName) {
     log("[handleKeydown] Enter detectado, iniciando envio...");
     e.preventDefault();
     e.stopImmediatePropagation();
+    isSimulating = true; // Trava síncrona para não duplicar
 
     // 🔹 Busca sempre o nome atualizado no armazenamento
     chrome.storage.local.get(["savedName"], async (result) => {
@@ -91,12 +104,18 @@ function attachListeners(mainElement, savedName) {
 
   function bindEditor(editorElement) {
     if (!editorElement) return;
-    log("[attachListeners] Campo de texto encontrado!");
-    editorElement.addEventListener(
-      "keydown",
-      (e) => handleKeydown(e, editorElement, savedName),
-      { capture: true }
-    );
+
+    // Evita acumular múltiplos listeners da nossa extensão
+    if (editorElement._hasKeydownListener) {
+      editorElement.removeEventListener("keydown", editorElement._keydownHandler, true);
+    }
+
+    log("[attachListeners] Campo de texto encontrado, aplicando listener!");
+    const handler = (e) => handleKeydown(e, editorElement, savedName);
+    editorElement._keydownHandler = handler;
+    editorElement._hasKeydownListener = true;
+    editorElement.addEventListener("keydown", handler, true);
+
     observeSendButton(mainElement, editorElement, savedName);
   }
 
@@ -111,10 +130,16 @@ function observeSendButton(mainElement, editorElement, savedName) {
   const button = mainElement.querySelector('div[role="button"][aria-label="Enviar"]');
   if (!button) return;
 
-  if (button._hasSendListener) button.removeEventListener("click", button._sendHandler);
+  // Se já tiver listener, remove o antigo
+  if (button._hasSendListener) {
+    button.removeEventListener("click", button._sendHandler, true);
+  }
 
   const handler = async (e) => {
+    e.preventDefault();
     e.stopImmediatePropagation();
+    if (isSimulating) return;
+    isSimulating = true; // Trava síncrona também no clique do botão
 
     // 🔹 Busca o nome atualizado antes de enviar
     chrome.storage.local.get(["savedName"], async (result) => {
@@ -125,7 +150,7 @@ function observeSendButton(mainElement, editorElement, savedName) {
   button._sendHandler = handler;
   button._hasSendListener = true;
   button.addEventListener("click", handler, true);
-  log("[observeSendButton] Listener de envio vinculado com nome dinâmico.");
+  log("[observeSendButton] Listener de envio vinculado com sucesso.");
 }
 
 
